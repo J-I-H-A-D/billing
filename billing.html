@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>God's Own Cafe Billing</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:#0d4544;font:15px system-ui,sans-serif;color:#1d2b2a}
+main{max-width:900px;margin:auto;padding:12px;display:grid;gap:12px;grid-template-columns:1fr 340px;align-items:start}
+@media(min-width:701px){#billbox{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+@media(max-width:700px){main{grid-template-columns:1fr}}
+.card{background:#fbfaf5;border-radius:12px;padding:12px}
+h1,h2,h3{margin:0 0 8px;color:#0d4544}h1{font-size:20px}h2{font-size:17px}h3{font-size:14px;margin-top:14px}
+input,select,button{font:inherit;min-height:42px;border-radius:8px;border:1px solid #999;padding:0 10px;background:#fff;color:#1d2b2a}
+input,select{width:100%;margin-top:6px}button{cursor:pointer}
+.item{display:flex;justify-content:space-between;gap:8px;width:100%;margin-top:6px;text-align:left;align-items:center}
+.line{display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid #ddd}
+.line span{flex:1}.line button{min-width:38px;min-height:36px}
+.main{width:100%;margin-top:8px;background:#0d4544;color:#fff;border:0;font-weight:700}
+#total{font-size:22px;font-weight:700;margin:10px 0 0}
+#jump{display:none;position:fixed;left:12px;right:12px;bottom:10px;background:#f7bb10;border:0;font-weight:700}
+@media(max-width:700px){#jump{display:block}body{padding-bottom:60px}}
+#receipt{display:none}
+@media print{
+@page{margin:4mm}
+body{background:#fff;padding:0}main,#jump{display:none!important}
+#receipt{display:block;width:72mm;font:12px monospace;color:#000}
+#receipt h2{text-align:center;color:#000;margin:0 0 4px}
+#receipt table{width:100%;border-collapse:collapse;border-top:1px dashed #000;border-bottom:1px dashed #000;margin:6px 0}
+#receipt td{padding:2px 0;vertical-align:top}#receipt td+td{text-align:right;white-space:nowrap;padding-left:6px}
+}
+</style>
+</head>
+<body>
+<main>
+<div class="card">
+<h1>God's Own Cafe · Billing</h1>
+<input id="search" type="search" placeholder="Search item, e.g. mango" aria-label="Search item">
+<div id="menu">Loading menu…</div>
+</div>
+<div class="card" id="billbox">
+<h2 id="no"></h2>
+<input id="who" placeholder="Customer name or table (optional)">
+<div id="lines"></div>
+<input id="discount" type="number" min="0" inputmode="numeric" placeholder="Discount ₹ (optional)">
+<input id="extra" type="number" min="0" inputmode="numeric" placeholder="Delivery charge ₹ (optional)">
+<select id="pay" aria-label="Payment"><option>Cash</option><option>UPI</option><option>Card</option></select>
+<p id="total"></p>
+<button class="main" id="print">Print bill and save</button>
+<button class="main" id="save" style="background:#2f6f6d">Save without printing</button>
+<button class="main" id="clear" style="background:#777">Clear</button>
+<p id="msg" role="status"></p>
+<h3>Today's sales</h3>
+<div id="today"></div>
+</div>
+</main>
+<button id="jump"></button>
+<div id="receipt"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+const cart = new Map();
+const day = () => new Date().toLocaleDateString('en-CA');
+let store = { bills: [], last: 0, date: '' };
+const load = () => {
+  try { store = JSON.parse(localStorage.getItem('goc-bills')) || store; } catch (e) {}
+  if (store.date !== day()) store = { bills: [], last: 0, date: day() };
+};
+const sums = () => {
+  const sub = [...cart.values()].reduce((s, i) => s + i.qty * i.price, 0);
+  const off = Math.min(sub, Math.max(0, Number($('discount').value) || 0));
+  const extra = Math.max(0, Number($('extra').value) || 0);
+  return { sub, off, extra, total: sub - off + extra };
+};
+function add(name, price, by) {
+  const i = cart.get(name) || { price, qty: 0 };
+  i.qty += by;
+  if (i.qty > 0) cart.set(name, i); else cart.delete(name);
+  $('msg').textContent = '';
+  draw();
+}
+function draw() {
+  $('no').textContent = 'Bill #' + (store.last + 1);
+  $('lines').replaceChildren(...[...cart].map(([name, i]) => {
+    const row = el('div', '', 'line'), minus = el('button', '−'), plus = el('button', '+');
+    minus.setAttribute('aria-label', 'Remove ' + name);
+    plus.setAttribute('aria-label', 'Add ' + name);
+    minus.onclick = () => add(name, i.price, -1);
+    plus.onclick = () => add(name, i.price, 1);
+    row.append(el('span', name), minus, el('b', i.qty), plus, el('b', '₹' + i.qty * i.price));
+    return row;
+  }));
+  const t = sums();
+  $('total').textContent = 'Total: ₹' + t.total;
+  $('jump').textContent = 'View bill · ₹' + t.total;
+  const by = {};
+  store.bills.forEach((b) => { by[b.pay] = (by[b.pay] || 0) + b.total; });
+  $('today').textContent = store.bills.length + ' bills · ₹' + store.bills.reduce((s, b) => s + b.total, 0)
+    + Object.entries(by).map(([k, v]) => ' · ' + k + ' ₹' + v).join('');
+}
+function receipt(n) {
+  const t = sums(), table = document.createElement('table');
+  const row = (a, b) => { const tr = table.insertRow(); tr.insertCell().textContent = a; tr.insertCell().textContent = b; };
+  cart.forEach((i, name) => row(i.qty + ' x ' + name + ' @' + i.price, '₹' + i.qty * i.price));
+  const lines = ['Bill #' + n + '  ' + new Date().toLocaleString('en-IN')];
+  if ($('who').value) lines.push($('who').value);
+  const end = ['Subtotal: ₹' + t.sub];
+  if (t.off) end.push('Discount: -₹' + t.off);
+  if (t.extra) end.push('Delivery: ₹' + t.extra);
+  end.push('TOTAL: ₹' + t.total, 'Paid by: ' + $('pay').value, 'Thank you, visit again!');
+  $('receipt').replaceChildren(el('h2', "God's Own Cafe"), ...lines.map((x) => el('div', x)), table, ...end.map((x) => el('div', x)));
+}
+function reset() { cart.clear(); ['who', 'discount', 'extra'].forEach((id) => { $(id).value = ''; }); $('pay').value = 'Cash'; draw(); }
+function save(print) {
+  if (!cart.size) { $('msg').textContent = 'Add an item first.'; return; }
+  load();
+  const n = store.last + 1;
+  receipt(n);
+  store.last = n;
+  store.bills.push({ n, total: sums().total, pay: $('pay').value });
+  let ok = true;
+  try { localStorage.setItem('goc-bills', JSON.stringify(store)); } catch (e) { ok = false; }
+  if (print) window.print();
+  reset();
+  $('msg').textContent = 'Bill #' + n + (ok ? ' saved.' : ' could not be saved on this device.');
+}
+$('print').onclick = () => save(true);
+$('save').onclick = () => save(false);
+$('clear').onclick = reset;
+$('discount').oninput = $('extra').oninput = draw;
+$('jump').onclick = () => $('billbox').scrollIntoView({ behavior: 'smooth' });
+$('search').oninput = () => {
+  const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  document.querySelectorAll('#menu section').forEach((s) => {
+    let shown = 0;
+    s.querySelectorAll('.item').forEach((b) => {
+      b.hidden = !words.every((w) => b.dataset.find.includes(w));
+      if (!b.hidden) shown++;
+    });
+    s.hidden = !shown;
+  });
+};
+// Items and prices are read from the menu page, so you only edit them in index.html
+fetch('index.html', { cache: 'no-store' }).then((r) => { if (!r.ok) throw 0; return r.text(); }).then((html) => {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  $('menu').replaceChildren(...[...doc.querySelectorAll('section')].map((sec) => {
+    const out = document.createElement('section'), head = sec.querySelector('h2').textContent;
+    out.append(el('h3', head));
+    sec.querySelectorAll('li').forEach((li) => {
+      const name = li.querySelector('span').textContent;
+      const price = Number(li.querySelector('b').textContent.replace('₹', ''));
+      const b = el('button', '', 'item');
+      b.dataset.find = (head + ' ' + name).toLowerCase();
+      b.append(el('span', name), el('b', price ? '₹' + price : 'Enter price'));
+      b.onclick = () => {
+        const p = price || Number(prompt('Price of ' + name + ' in ₹'));
+        if (p > 0) add(name, cart.get(name)?.price || p, 1);
+      };
+      out.append(b);
+    });
+    return out;
+  }));
+}).catch(() => { $('menu').textContent = 'Could not load the menu. Upload this file next to index.html and open it from your website link.'; });
+load();
+draw();
+</script>
+</body>
+</html>
