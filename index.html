@@ -27,7 +27,12 @@ input,select{width:100%;margin-top:6px}button{cursor:pointer}
 #login{display:none;width:min(90vw,340px);margin:14vh auto 0;background:#fbfaf5;border-radius:18px;border-top:5px solid #f7bb10;padding:24px;text-align:center;box-shadow:0 10px 30px #0005}
 body.locked #login{display:block;animation:rise .45s ease both}
 body.locked main,body.locked #jump{display:none!important}
-@media print{#login{display:none!important}}
+@media print{#login,dialog,#toast{display:none!important}}
+#stbox{width:min(94vw,460px);max-height:88vh;border:0;border-radius:18px;border-top:5px solid #f7bb10;padding:16px;background:#fbfaf5;color:#1d2b2a}
+#stbox::backdrop{background:#000a}
+#stbody table{width:100%;border-collapse:collapse;font-size:14px}
+#stbody td{padding:5px 0;border-bottom:1px solid #e4e2d8;vertical-align:top}
+#stbody td+td{text-align:right;white-space:nowrap;padding-left:8px}
 /* look and motion */
 @media screen{
 body{background:linear-gradient(160deg,#0d4544,#072c2b) fixed;font-family:Poppins,system-ui,sans-serif}
@@ -116,10 +121,20 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 <p id="msg" role="status"></p>
 <h3>Today's sales</h3>
 <div id="today"></div>
+<button type="button" class="main" id="stopen">📄 Daily statement</button>
 </div>
 </main>
 <button id="jump"></button>
 <div id="receipt"></div>
+<dialog id="stbox" aria-label="Daily statement">
+<h2>Daily statement</h2>
+<input type="date" id="stdate" aria-label="Statement date">
+<div id="stbody"></div>
+<button type="button" class="main" id="stprint">Print statement</button>
+<button type="button" class="main" id="stcsv" style="background:#2f6f6d">Download for Excel</button>
+<button type="button" class="main" id="stwa" style="background:#128c4a">Send on WhatsApp</button>
+<button type="button" class="main" id="stclose" style="background:#777">Close</button>
+</dialog>
 <div id="toast" aria-hidden="true"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -207,7 +222,10 @@ function save(print) {
   const n = store.last + 1;
   receipt(n);
   store.last = n;
-  store.bills.push({ n, total: sums().total, pay: $('pay').value });
+  const t = sums(), bill = { n, total: t.total, pay: $('pay').value };
+  store.bills.push(bill);
+  record(store.date, { ...bill, off: t.off, extra: t.extra, who: $('who').value.trim(), time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+    items: [...cart].map(([name, i]) => [name, i.qty, i.qty * i.price]) });
   let ok = true;
   try { localStorage.setItem('goc-bills', JSON.stringify(store)); } catch (e) { ok = false; }
   if (print) window.print();
@@ -335,6 +353,77 @@ $('publish').onclick = () => getMenu().then((html) => {
   $('pmsg').textContent = 'Downloaded. Upload this index.html to your Cafe-Menu repository to show the products to customers.';
 }).catch(() => { $('pmsg').textContent = 'Could not read the menu. Check your internet and try again.'; });
 getMenu().then(read).catch(() => { $('menu').textContent = 'Could not load the menu. Check your internet, and that your Cafe-Menu page opens.'; });
+// Daily statement: every saved bill is kept by date on this device (last 90 days)
+function history() {
+  try { return JSON.parse(localStorage.getItem('goc-history')) || {}; } catch (e) { return {}; }
+}
+function record(date, bill) {
+  const all = history();
+  (all[date] = all[date] || []).push(bill);
+  Object.keys(all).sort().slice(0, -90).forEach((d) => delete all[d]);
+  try { localStorage.setItem('goc-history', JSON.stringify(all)); } catch (e) {}
+}
+// Bills saved before the statement existed have only number, total and payment type
+try {
+  const old = JSON.parse(localStorage.getItem('goc-bills'));
+  if (old && !history()[old.date]) old.bills.forEach((b) => record(old.date, b));
+} catch (e) {}
+function statement() {
+  const date = $('stdate').value, bills = history()[date] || [];
+  const add = (key) => bills.reduce((s, b) => s + (b[key] || 0), 0);
+  const pay = {}, items = {};
+  bills.forEach((b) => {
+    pay[b.pay] = (pay[b.pay] || 0) + b.total;
+    (b.items || []).forEach(([name, qty, amt]) => {
+      const i = items[name] = items[name] || [0, 0];
+      i[0] += qty; i[1] += amt;
+    });
+  });
+  const summary = [['Bills', bills.length], ...Object.entries(pay).map(([k, v]) => [k, '₹' + v]),
+    ['Discount given', '₹' + add('off')], ['Delivery charges', '₹' + add('extra')], ['TOTAL SALES', '₹' + add('total')]];
+  const sold = Object.entries(items).sort((a, b) => b[1][0] - a[1][0]).map(([name, [qty, amt]]) => [qty + ' x ' + name, '₹' + amt]);
+  const list = bills.map((b) => ['#' + b.n + ' ' + (b.time || '') + ' ' + (b.who || '') + ' (' + b.pay + ')', '₹' + b.total]);
+  return { date, bills, summary, sold, list };
+}
+const shown = (date) => date.split('-').reverse().join('/');
+function blocks(st) {
+  const out = [];
+  [['Summary', st.summary], ['Items sold', st.sold], ['Bills', st.list]].forEach(([title, rows]) => {
+    if (!rows.length) return;
+    const table = document.createElement('table');
+    rows.forEach((r) => { const tr = table.insertRow(); r.forEach((v) => { tr.insertCell().textContent = v; }); });
+    out.push(el('h3', title), table);
+  });
+  return out;
+}
+function showStatement() {
+  const st = statement();
+  $('stbody').replaceChildren(...(st.bills.length ? blocks(st) : [el('p', 'No bills saved on this date.')]));
+  ['stprint', 'stcsv', 'stwa'].forEach((id) => { $(id).hidden = !st.bills.length; });
+}
+$('stopen').onclick = () => { $('stdate').max = $('stdate').value = day(); showStatement(); $('stbox').showModal(); };
+$('stdate').onchange = showStatement;
+$('stclose').onclick = () => $('stbox').close();
+$('stprint').onclick = () => {
+  const st = statement();
+  $('receipt').replaceChildren(el('h2', "God's Own Cafe"), el('div', 'Daily statement ' + shown(st.date)), ...blocks(st));
+  window.print();
+};
+$('stcsv').onclick = () => {
+  const st = statement();
+  const cell = (v) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const rows = [['Date', 'Bill', 'Time', 'Customer', 'Payment', 'Items', 'Discount', 'Delivery', 'Total'],
+    ...st.bills.map((b) => [shown(st.date), b.n, b.time, b.who, b.pay, (b.items || []).map(([n, q]) => q + ' x ' + n).join('; '), b.off || 0, b.extra || 0, b.total])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
+  a.download = 'statement-' + st.date + '.csv';
+  a.click();
+};
+$('stwa').onclick = () => {
+  const st = statement();
+  const text = ["*God's Own Cafe - " + shown(st.date) + '*', ...st.summary.map((r) => r.join(': ')), '', '*Items sold*', ...st.sold.map((r) => r.join(' = '))].join('\n').trim();
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+};
 load();
 draw();
 // Simple screen lock. It keeps casual visitors out, but it is not strong security.
