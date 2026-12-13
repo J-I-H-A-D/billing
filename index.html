@@ -143,6 +143,7 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 <button class="main" id="save" style="background:#2f6f6d">Save without printing</button>
 <button class="main" id="clear" style="background:#777">Clear</button>
 <p id="msg" role="status"></p>
+<p id="cloud" role="status"></p>
 <h3 class="admin">Today's sales</h3>
 <div id="today" class="admin"></div>
 <button type="button" class="main admin" id="stopen">📄 Daily statement</button>
@@ -192,6 +193,57 @@ function setStock(changes) {
   const all = stock();
   changes.forEach(([name, qty]) => { if (qty === null) delete all[skey(name)]; else all[skey(name)] = qty; });
   try { localStorage.setItem('goc-stock', JSON.stringify(all)); return true; } catch (e) { return false; }
+}
+// Shared database: paste the Apps Script web app link here (see sync-server.gs). Empty = this device only.
+const SYNC_URL = '';
+const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+// Changes wait in a queue until the database has them, so billing works without internet
+function queue(op) {
+  if (!SYNC_URL) return;
+  put('goc-queue', [...get('goc-queue', []), { id: uid(), ...op }]);
+  setTimeout(sync);
+}
+let syncing = false;
+async function sync() {
+  const token = get('goc-key', '');
+  if (!SYNC_URL || !token || syncing || document.body.classList.contains('locked')) return;
+  syncing = true;
+  try {
+    // First connection: send what this device already has
+    if (!get('goc-synced', false)) {
+      const first = [];
+      Object.entries(history()).forEach(([date, bills]) => bills.forEach((b) => first.push({ type: 'bill', old: true, date, bill: { ...b, items: (b.items || []).map(([n, q, a, c]) => [n, q, a, c ?? null]) } })));
+      Object.entries(stock()).forEach(([name, qty]) => first.push({ type: 'stock', old: true, name, qty }));
+      Object.entries(costs()).forEach(([name, cost]) => first.push({ type: 'cost', old: true, name, cost }));
+      added.forEach((p) => first.push({ type: 'product', p }));
+      put('goc-queue', [...first.map((op) => ({ id: uid(), ...op })), ...get('goc-queue', [])]);
+      put('goc-synced', true);
+    }
+    const ops = get('goc-queue', []);
+    const data = await (await fetch(SYNC_URL, { method: 'POST', body: JSON.stringify({ key: token, date: day(), ops }) })).json();
+    if (data.error) throw data.error;
+    const sent = new Set(ops.map((o) => o.id)), rest = get('goc-queue', []).filter((o) => !sent.has(o.id));
+    put('goc-queue', rest);
+    if (rest.length) { setTimeout(sync, 500); return; }
+    put('goc-stock', data.stock);
+    added = data.products.filter((p) => !inMenu(p.name));
+    keep();
+    load();
+    store.last = Math.max(store.last, data.last);
+    if (data.history) {
+      put('goc-costs', data.costs);
+      put('goc-history', data.history);
+      store.bills = data.history[day()] || [];
+    }
+    put('goc-bills', store);
+    if (source) render();
+    draw();
+    $('cloud').textContent = '☁️ Shared data updated';
+  } catch (e) {
+    $('cloud').textContent = e === 'login' ? '⚠️ The database did not accept this login.' : '⚠️ Not connected. Changes are kept and sent later.';
+  } finally { syncing = false; }
 }
 // Cost price per item, entered by admin, used for profit
 const costs = () => { try { return JSON.parse(localStorage.getItem('goc-costs')) || {}; } catch (e) { return {}; } };
@@ -279,6 +331,7 @@ function save(print) {
     items: [...cart].map(([name, i]) => { const c = costs()[skey(name)]; return [name, i.qty, i.qty * i.price, c === undefined ? null : i.qty * c]; }) });
   let ok = true;
   try { localStorage.setItem('goc-bills', JSON.stringify(store)); } catch (e) { ok = false; }
+  queue({ type: 'bill', date: store.date, bill: history()[store.date].at(-1) });
   if (print) window.print();
   reset();
   $('msg').textContent = 'Bill #' + n + (ok ? ' saved.' : ' could not be saved on this device.');
@@ -343,7 +396,7 @@ function render() {
   $('added').replaceChildren(...added.map((p, n) => {
     const row = el('div', '', 'line'), x = el('button', 'Remove');
     x.type = 'button';
-    x.onclick = () => { added.splice(n, 1); keep(); setStock([[p.name, null]]); cart.delete(p.name); draw(); render(); };
+    x.onclick = () => { added.splice(n, 1); keep(); setStock([[p.name, null]]); queue({ type: 'unproduct', name: p.name }); cart.delete(p.name); draw(); render(); };
     row.append(el('span', p.name + ' · ₹' + p.price + ' · not on menu yet'), x);
     return row;
   }));
@@ -365,7 +418,12 @@ $('addform').onsubmit = (e) => {
   if (!name || !cat || !(price > 0)) { $('pmsg').textContent = 'Fill in the name, price and category.'; return; }
   if (inMenu(name) || added.some((p) => same(p.name, name))) { $('pmsg').textContent = name + ' is already there.'; return; }
   added.push({ name, price, cat });
-  if ($('pqty').value !== '') setStock([[name, Math.max(0, Math.floor(Number($('pqty').value)))]]);
+  queue({ type: 'product', p: { name, price, cat } });
+  if ($('pqty').value !== '') {
+    const qty = Math.max(0, Math.floor(Number($('pqty').value)));
+    setStock([[name, qty]]);
+    queue({ type: 'stock', name, qty });
+  }
   $('pmsg').textContent = keep() ? name + ' added to billing.' : name + ' added, but this device cannot save it.';
   $('pname').value = $('pprice').value = $('pqty').value = $('pnewcat').value = '';
   render();
@@ -380,6 +438,7 @@ $('stockform').onsubmit = (e) => {
   $('smsg').textContent = !setStock([[name, qty]]) ? 'This device cannot save stock.'
     : name + (qty === null ? ': no limit.' : qty ? ': ' + qty + ' in stock.' : ': stock out.');
   $('sqty').value = '';
+  queue({ type: 'stock', name, qty });
   mark();
 };
 function showCost() { $('cval').value = costs()[skey($('citem').value)] ?? ''; }
@@ -391,6 +450,7 @@ $('costform').onsubmit = (e) => {
   const all = costs();
   if (text === '') delete all[skey(name)]; else all[skey(name)] = Math.max(0, Number(text));
   try { localStorage.setItem('goc-costs', JSON.stringify(all)); } catch (err) { $('cmsg').textContent = 'This device cannot save cost prices.'; return; }
+  queue({ type: 'cost', name, cost: all[skey(name)] ?? null });
   $('cmsg').textContent = name + (text === '' ? ': cost removed.' : ': cost ₹' + all[skey(name)] + ' saved.');
 };
 // Another tab on this device may have sold something
@@ -423,6 +483,7 @@ function read(html) {
   added = added.filter((p) => !inMenu(p.name));
   keep();
   render();
+  sync();
 }
 $('publish').onclick = () => getMenu().then((html) => {
   read(html);
@@ -530,7 +591,9 @@ const enter = (key) => {
   lock(!role);
   return !!role;
 };
-try { enter(localStorage.getItem('goc-login')); } catch (e) {}
+try { enter(SYNC_URL && !get('goc-key', '') ? '' : localStorage.getItem('goc-login')); } catch (e) {}
+setInterval(sync, 30000);
+window.addEventListener('online', sync);
 $('login').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('user').value.trim().toLowerCase() + ':' + $('pass').value;
@@ -540,9 +603,12 @@ $('login').onsubmit = async (e) => {
   try { localStorage.setItem('goc-login', got); } catch (err) {}
   $('login').reset();
   $('lmsg').textContent = '';
+  const secret = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('sync:' + text));
+  put('goc-key', [...new Uint8Array(secret)].map((b) => b.toString(16).padStart(2, '0')).join(''));
   enter(got);
+  sync();
 };
-$('logout').onclick = () => { try { localStorage.removeItem('goc-login'); } catch (e) {} enter(''); };
+$('logout').onclick = () => { try { localStorage.removeItem('goc-login'); localStorage.removeItem('goc-key'); } catch (e) {} enter(''); };
 </script>
 </body>
 </html>
