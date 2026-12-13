@@ -51,6 +51,8 @@ input:focus,select:focus{outline:0;border-color:#f7bb10;box-shadow:0 0 0 3px #f7
 .item{box-shadow:0 1px 3px #0001}
 .item:hover{border-color:#f7bb10;box-shadow:0 4px 12px #0002;transform:translateY(-2px)}
 .item span{flex:1}
+.item small{display:block;font-size:12px;color:#66706f}
+.item.out{opacity:.55;cursor:not-allowed;transform:none}.item.out small{color:#b3261e;font-weight:700}
 .item.in{background:#fff6d9;border-color:#f7bb10}
 .badge{font-style:normal;font-size:12px;font-weight:700;background:#0d4544;color:#fff;border-radius:20px;padding:2px 8px;animation:pop .3s}
 .line.new{animation:slide .3s ease both}
@@ -83,7 +85,7 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 <body class="locked">
 <form id="login">
 <h1>God's Own Cafe</h1>
-<p>Staff login</p>
+<p>Admin / Staff login</p>
 <input id="user" required placeholder="ID" aria-label="ID" autocomplete="username" autocapitalize="none" spellcheck="false">
 <input id="pass" required type="password" placeholder="Password" aria-label="Password" autocomplete="current-password">
 <button class="main">Log in</button>
@@ -99,6 +101,7 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 <form id="addform">
 <input id="pname" required placeholder="Product name">
 <input id="pprice" required type="number" min="1" step="1" inputmode="numeric" placeholder="Price ₹">
+<input id="pqty" type="number" min="0" step="1" inputmode="numeric" placeholder="Quantity in stock (optional)">
 <select id="pcat" aria-label="Category"></select>
 <input id="pnewcat" placeholder="New category name" hidden>
 <button class="main">Add product</button>
@@ -106,6 +109,15 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 <p id="pmsg" role="status"></p>
 <div id="added"></div>
 <button type="button" class="main" id="publish" hidden style="background:#2f6f6d">Download updated menu (index.html)</button>
+</details>
+<details>
+<summary>📦 Update stock</summary>
+<form id="stockform">
+<select id="sitem" aria-label="Item"></select>
+<input id="sqty" type="number" min="0" step="1" inputmode="numeric" placeholder="Quantity now (empty = no limit)" aria-label="Quantity now">
+<button class="main">Save stock</button>
+</form>
+<p id="smsg" role="status"></p>
 </details>
 <nav id="chips" aria-label="Categories"></nav>
 <div id="menu">Loading menu…</div>
@@ -163,9 +175,27 @@ function toast(text) {
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 1800);
 }
 function bump(node) { node.classList.remove('bump'); void node.offsetWidth; node.classList.add('bump'); }
+// Stock is kept on this device. Items with no quantity set have no limit.
+const stock = () => { try { return JSON.parse(localStorage.getItem('goc-stock')) || {}; } catch (e) { return {}; } };
+const skey = (name) => name.trim().toLowerCase();
+const left = (name) => stock()[skey(name)] ?? Infinity;
+function setStock(changes) {
+  const all = stock();
+  changes.forEach(([name, qty]) => { if (qty === null) delete all[skey(name)]; else all[skey(name)] = qty; });
+  try { localStorage.setItem('goc-stock', JSON.stringify(all)); return true; } catch (e) { return false; }
+}
 function mark() {
   document.querySelectorAll('.item').forEach((b) => {
     const qty = cart.get(b.dataset.name)?.qty || 0;
+    const have = left(b.dataset.name);
+    let note = b.querySelector('small');
+    if (have === Infinity) note?.remove();
+    else {
+      if (!note) b.firstElementChild.append(note = el('small', ''));
+      note.textContent = have > 0 ? have + ' left' : 'Stock out';
+    }
+    b.disabled = have <= 0;
+    b.classList.toggle('out', have <= 0);
     b.classList.toggle('in', qty > 0);
     let badge = b.querySelector('.badge');
     if (!qty) { badge?.remove(); return; }
@@ -176,6 +206,10 @@ function mark() {
   });
 }
 function add(name, price, by) {
+  if (by > 0 && (cart.get(name)?.qty || 0) + by > left(name)) {
+    toast(left(name) > 0 ? 'Only ' + left(name) + ' ' + name + ' left' : name + ': stock out');
+    return;
+  }
   fresh = cart.has(name) ? '' : name;
   const i = cart.get(name) || { price, qty: 0 };
   i.qty += by;
@@ -222,6 +256,9 @@ function reset() { cart.clear(); ['who', 'discount', 'extra'].forEach((id) => { 
 function save(print) {
   if (!cart.size) { $('msg').textContent = 'Add an item first.'; return; }
   load();
+  const short = [...cart].find(([name, i]) => i.qty > left(name));
+  if (short) { $('msg').textContent = 'Only ' + left(short[0]) + ' ' + short[0] + ' left. Reduce the quantity.'; mark(); return; }
+  setStock([...cart].filter(([name]) => left(name) !== Infinity).map(([name, i]) => [name, left(name) - i.qty]));
   const n = store.last + 1;
   receipt(n);
   store.last = n;
@@ -295,10 +332,13 @@ function render() {
   $('added').replaceChildren(...added.map((p, n) => {
     const row = el('div', '', 'line'), x = el('button', 'Remove');
     x.type = 'button';
-    x.onclick = () => { added.splice(n, 1); keep(); cart.delete(p.name); draw(); render(); };
+    x.onclick = () => { added.splice(n, 1); keep(); setStock([[p.name, null]]); cart.delete(p.name); draw(); render(); };
     row.append(el('span', p.name + ' · ₹' + p.price + ' · not on menu yet'), x);
     return row;
   }));
+  const chosen = $('sitem').value;
+  $('sitem').replaceChildren(...cats.flatMap((c) => c.items.map((i) => new Option(i.name, i.name))));
+  if (cats.some((c) => c.items.some((i) => i.name === chosen))) $('sitem').value = chosen;
   $('publish').hidden = !added.length;
   $('search').oninput();
 }
@@ -311,12 +351,25 @@ $('addform').onsubmit = (e) => {
   if (!name || !cat || !(price > 0)) { $('pmsg').textContent = 'Fill in the name, price and category.'; return; }
   if (inMenu(name) || added.some((p) => same(p.name, name))) { $('pmsg').textContent = name + ' is already there.'; return; }
   added.push({ name, price, cat });
+  if ($('pqty').value !== '') setStock([[name, Math.max(0, Math.floor(Number($('pqty').value)))]]);
   $('pmsg').textContent = keep() ? name + ' added to billing.' : name + ' added, but this device cannot save it.';
-  $('pname').value = $('pprice').value = $('pnewcat').value = '';
+  $('pname').value = $('pprice').value = $('pqty').value = $('pnewcat').value = '';
   render();
   $('pcat').value = menu.find((c) => same(c.head, cat))?.head || cat;
   $('pnewcat').hidden = true; $('pnewcat').required = false;
 };
+$('stockform').onsubmit = (e) => {
+  e.preventDefault();
+  const name = $('sitem').value, text = $('sqty').value;
+  if (!name) { $('smsg').textContent = 'The menu has not loaded yet.'; return; }
+  const qty = text === '' ? null : Math.max(0, Math.floor(Number(text)));
+  $('smsg').textContent = !setStock([[name, qty]]) ? 'This device cannot save stock.'
+    : name + (qty === null ? ': no limit.' : qty ? ': ' + qty + ' in stock.' : ': stock out.');
+  $('sqty').value = '';
+  mark();
+};
+// Another tab on this device may have sold something
+window.addEventListener('storage', (e) => { if (e.key === 'goc-stock') mark(); });
 const safe = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const plain = (h) => new DOMParser().parseFromString(h, 'text/html').body.textContent;
 function updatedMenu(html) {
@@ -431,18 +484,26 @@ load();
 draw();
 // Simple screen lock. It keeps casual visitors out, but it is not strong security.
 const LOGIN = '26435abe6fde749e4044799621af96337028bbe007321bacf78f7e0465bdf51a';
+const STAFF = 'fb27dde9ca97be8983290eb201f452b2eb437f1ddfdf2284d1aa3df46fb85588';
+const ROLES = { [LOGIN]: 'Admin', [STAFF]: 'Staff' };
 const lock = (on) => document.body.classList.toggle('locked', on);
-try { lock(localStorage.getItem('goc-login') !== LOGIN); } catch (e) {}
+const enter = (key) => {
+  const role = Object.hasOwn(ROLES, key) ? ROLES[key] : '';
+  $('logout').textContent = role ? 'Log out (' + role + ')' : 'Log out';
+  lock(!role);
+  return !!role;
+};
+try { enter(localStorage.getItem('goc-login')); } catch (e) {}
 $('login').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('user').value.trim().toLowerCase() + ':' + $('pass').value;
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   const got = [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
-  if (got !== LOGIN) { $('lmsg').textContent = 'Wrong ID or password.'; return; }
+  if (!Object.hasOwn(ROLES, got)) { $('lmsg').textContent = 'Wrong ID or password.'; return; }
   try { localStorage.setItem('goc-login', got); } catch (err) {}
   $('login').reset();
   $('lmsg').textContent = '';
-  lock(false);
+  enter(got);
 };
 $('logout').onclick = () => { try { localStorage.removeItem('goc-login'); } catch (e) {} lock(true); };
 </script>
