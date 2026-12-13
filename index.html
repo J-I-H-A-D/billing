@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;700&display=swap">
 <title>God's Own Cafe Billing</title>
 <style>
-*{box-sizing:border-box}[hidden]{display:none!important}
+*{box-sizing:border-box}[hidden],body.staff .admin{display:none!important}
 body{margin:0;background:#0d4544;font:15px system-ui,sans-serif;color:#1d2b2a}
 main{max-width:900px;margin:auto;padding:12px;display:grid;gap:12px;grid-template-columns:1fr 340px;align-items:start}
 @media(min-width:701px){#billbox{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
@@ -119,6 +119,15 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 </form>
 <p id="smsg" role="status"></p>
 </details>
+<details class="admin">
+<summary>💰 Cost price (for profit)</summary>
+<form id="costform">
+<select id="citem" aria-label="Item"></select>
+<input id="cval" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Your cost per item ₹ (empty = remove)" aria-label="Cost per item">
+<button class="main">Save cost price</button>
+</form>
+<p id="cmsg" role="status"></p>
+</details>
 <nav id="chips" aria-label="Categories"></nav>
 <div id="menu">Loading menu…</div>
 </div>
@@ -134,9 +143,9 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 <button class="main" id="save" style="background:#2f6f6d">Save without printing</button>
 <button class="main" id="clear" style="background:#777">Clear</button>
 <p id="msg" role="status"></p>
-<h3>Today's sales</h3>
-<div id="today"></div>
-<button type="button" class="main" id="stopen">📄 Daily statement</button>
+<h3 class="admin">Today's sales</h3>
+<div id="today" class="admin"></div>
+<button type="button" class="main admin" id="stopen">📄 Daily statement</button>
 </div>
 </main>
 <button id="jump"></button>
@@ -184,6 +193,8 @@ function setStock(changes) {
   changes.forEach(([name, qty]) => { if (qty === null) delete all[skey(name)]; else all[skey(name)] = qty; });
   try { localStorage.setItem('goc-stock', JSON.stringify(all)); return true; } catch (e) { return false; }
 }
+// Cost price per item, entered by admin, used for profit
+const costs = () => { try { return JSON.parse(localStorage.getItem('goc-costs')) || {}; } catch (e) { return {}; } };
 function mark() {
   document.querySelectorAll('.item').forEach((b) => {
     const qty = cart.get(b.dataset.name)?.qty || 0;
@@ -265,7 +276,7 @@ function save(print) {
   const t = sums(), bill = { n, total: t.total, pay: $('pay').value };
   store.bills.push(bill);
   record(store.date, { ...bill, off: t.off, extra: t.extra, who: $('who').value.trim(), time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-    items: [...cart].map(([name, i]) => [name, i.qty, i.qty * i.price]) });
+    items: [...cart].map(([name, i]) => { const c = costs()[skey(name)]; return [name, i.qty, i.qty * i.price, c === undefined ? null : i.qty * c]; }) });
   let ok = true;
   try { localStorage.setItem('goc-bills', JSON.stringify(store)); } catch (e) { ok = false; }
   if (print) window.print();
@@ -336,9 +347,12 @@ function render() {
     row.append(el('span', p.name + ' · ₹' + p.price + ' · not on menu yet'), x);
     return row;
   }));
-  const chosen = $('sitem').value;
-  $('sitem').replaceChildren(...cats.flatMap((c) => c.items.map((i) => new Option(i.name, i.name))));
-  if (cats.some((c) => c.items.some((i) => i.name === chosen))) $('sitem').value = chosen;
+  ['sitem', 'citem'].forEach((id) => {
+    const chosen = $(id).value;
+    $(id).replaceChildren(...cats.flatMap((c) => c.items.map((i) => new Option(i.name, i.name))));
+    if (cats.some((c) => c.items.some((i) => i.name === chosen))) $(id).value = chosen;
+  });
+  showCost();
   $('publish').hidden = !added.length;
   $('search').oninput();
 }
@@ -367,6 +381,17 @@ $('stockform').onsubmit = (e) => {
     : name + (qty === null ? ': no limit.' : qty ? ': ' + qty + ' in stock.' : ': stock out.');
   $('sqty').value = '';
   mark();
+};
+function showCost() { $('cval').value = costs()[skey($('citem').value)] ?? ''; }
+$('citem').onchange = () => { $('cmsg').textContent = ''; showCost(); };
+$('costform').onsubmit = (e) => {
+  e.preventDefault();
+  const name = $('citem').value, text = $('cval').value;
+  if (!name) { $('cmsg').textContent = 'The menu has not loaded yet.'; return; }
+  const all = costs();
+  if (text === '') delete all[skey(name)]; else all[skey(name)] = Math.max(0, Number(text));
+  try { localStorage.setItem('goc-costs', JSON.stringify(all)); } catch (err) { $('cmsg').textContent = 'This device cannot save cost prices.'; return; }
+  $('cmsg').textContent = name + (text === '' ? ': cost removed.' : ': cost ₹' + all[skey(name)] + ' saved.');
 };
 // Another tab on this device may have sold something
 window.addEventListener('storage', (e) => { if (e.key === 'goc-stock') mark(); });
@@ -435,8 +460,18 @@ function statement() {
       i[0] += qty; i[1] += amt;
     });
   });
+  // Bills made before a cost was entered use the cost saved now
+  const now = costs();
+  let sales = 0, spent = 0, unknown = 0;
+  bills.forEach((b) => (b.items || []).forEach(([name, qty, amt, cost]) => {
+    const c = cost ?? (now[skey(name)] === undefined ? null : qty * now[skey(name)]);
+    if (c === null) unknown += amt; else { sales += amt; spent += c; }
+  }));
+  const money = (v) => '₹' + Math.round(v * 100) / 100;
+  const profit = [['Cost of items sold', money(spent)], ['PROFIT', money(sales - spent - add('off'))]];
+  if (unknown) profit.push(['Sales without cost price (not in profit)', money(unknown)]);
   const summary = [['Bills', bills.length], ...Object.entries(pay).map(([k, v]) => [k, '₹' + v]),
-    ['Discount given', '₹' + add('off')], ['Delivery charges', '₹' + add('extra')], ['TOTAL SALES', '₹' + add('total')]];
+    ['Discount given', '₹' + add('off')], ['Delivery charges', '₹' + add('extra')], ['TOTAL SALES', '₹' + add('total')], ...(bills.length ? profit : [])];
   const sold = Object.entries(items).sort((a, b) => b[1][0] - a[1][0]).map(([name, [qty, amt]]) => [qty + ' x ' + name, '₹' + amt]);
   const list = bills.map((b) => ['#' + b.n + ' ' + (b.time || '') + ' ' + (b.who || '') + ' (' + b.pay + ')', '₹' + b.total]);
   return { date, bills, summary, sold, list };
@@ -489,6 +524,8 @@ const ROLES = { [LOGIN]: 'Admin', [STAFF]: 'Staff' };
 const lock = (on) => document.body.classList.toggle('locked', on);
 const enter = (key) => {
   const role = Object.hasOwn(ROLES, key) ? ROLES[key] : '';
+  document.body.classList.toggle('staff', role !== 'Admin');
+  if (role !== 'Admin') { $('stbox').close(); $('stbody').replaceChildren(); $('receipt').replaceChildren(); }
   $('logout').textContent = role ? 'Log out (' + role + ')' : 'Log out';
   lock(!role);
   return !!role;
@@ -505,7 +542,7 @@ $('login').onsubmit = async (e) => {
   $('lmsg').textContent = '';
   enter(got);
 };
-$('logout').onclick = () => { try { localStorage.removeItem('goc-login'); } catch (e) {} lock(true); };
+$('logout').onclick = () => { try { localStorage.removeItem('goc-login'); } catch (e) {} enter(''); };
 </script>
 </body>
 </html>
