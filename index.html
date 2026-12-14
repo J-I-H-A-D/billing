@@ -253,6 +253,7 @@ async function sync() {
     put('goc-queue', rest);
     if (rest.length) { setTimeout(sync, 500); return; }
     put('goc-stock', data.stock);
+    const before = JSON.stringify(added);
     added = data.products.filter((p) => !inMenu(p.name));
     keep();
     load();
@@ -263,7 +264,8 @@ async function sync() {
       store.bills = data.history[day()] || [];
     }
     put('goc-bills', store);
-    if (source) render();
+    // Rebuild the menu only when products changed, so the screen does not jump
+    if (source && JSON.stringify(added) !== before) render();
     draw();
     $('cloud').textContent = '☁️ Shared data updated';
   } catch (e) {
@@ -638,7 +640,9 @@ const enter = (key) => {
   return !!role;
 };
 try { enter(SYNC_URL && !get('goc-key', '') ? '' : localStorage.getItem('goc-login')); } catch (e) {}
-setInterval(sync, 30000);
+// Check for other phones' sales every 5 seconds while the page is on screen
+setInterval(() => { if (!document.hidden) sync(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 window.addEventListener('online', sync);
 $('login').onsubmit = async (e) => {
   e.preventDefault();
