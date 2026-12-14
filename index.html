@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;700&display=swap">
 <title>God's Own Cafe Billing</title>
 <style>
@@ -77,6 +77,26 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 #receipt table{width:100%;border-collapse:collapse;border-top:1px dashed #000;border-bottom:1px dashed #000;margin:6px 0}
 #receipt td{padding:2px 0;vertical-align:top}#receipt td+td{text-align:right;white-space:nowrap;padding-left:6px}
 }
+/* computer and phone layouts */
+@media screen{
+input,select{font-size:16px}
+#menu section{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:14px}
+#menu h3{grid-column:1/-1;justify-self:start;margin:0}
+.item{margin:0;flex-wrap:wrap;align-content:space-between;min-height:88px;padding:10px}
+.item span{flex:1 0 100%;line-height:1.3}.item b{order:1}.item .badge{order:2;margin-left:auto}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+}
+@media screen and (min-width:701px){
+main{max-width:1400px;padding:16px;gap:16px;grid-template-columns:minmax(0,1fr) 320px}
+#menu section{grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+}
+@media screen and (min-width:1100px){main{grid-template-columns:minmax(0,1fr) 400px}}
+@media screen and (max-width:700px){
+main{padding:8px;gap:8px}.card{padding:10px}
+.line button{min-width:44px;min-height:44px}
+body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+#jump{min-height:52px;bottom:calc(10px + env(safe-area-inset-bottom))}
+}
 </style>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#3b2418">
@@ -135,13 +155,17 @@ body{background:#fff;padding:0}main,#jump{display:none!important}
 <h2 id="no"></h2>
 <input id="who" placeholder="Customer name or table (optional)">
 <div id="lines"></div>
-<input id="discount" type="number" min="0" inputmode="numeric" placeholder="Discount ₹ (optional)">
-<input id="extra" type="number" min="0" inputmode="numeric" placeholder="Delivery charge ₹ (optional)">
+<div class="pair">
+<input id="discount" type="number" min="0" inputmode="numeric" placeholder="Discount ₹" aria-label="Discount in rupees">
+<input id="extra" type="number" min="0" inputmode="numeric" placeholder="Delivery ₹" aria-label="Delivery charge in rupees">
+</div>
 <select id="pay" aria-label="Payment"><option>Cash</option><option>UPI</option><option>Card</option></select>
 <p id="total"></p>
 <button class="main" id="print">Print bill and save</button>
-<button class="main" id="save" style="background:#2f6f6d">Save without printing</button>
+<div class="pair">
+<button class="main" id="save" style="background:#2f6f6d">Save only</button>
 <button class="main" id="clear" style="background:#777">Clear</button>
+</div>
 <p id="msg" role="status"></p>
 <p id="cloud" role="status"></p>
 <h3 class="admin">Today's sales</h3>
@@ -342,6 +366,13 @@ $('save').onclick = () => save(false);
 $('clear').onclick = reset;
 $('discount').oninput = $('extra').oninput = draw;
 $('jump').onclick = () => $('billbox').scrollIntoView({ behavior: 'smooth' });
+// On a computer: type a name and press Enter to add the first match
+$('search').onkeydown = (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const first = $('search').value.trim() && [...document.querySelectorAll('#menu .item')].find((b) => !b.hidden && !b.disabled);
+  if (first) { first.click(); $('search').select(); }
+};
 $('search').oninput = () => {
   const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
   document.querySelectorAll('#menu section').forEach((s) => {
