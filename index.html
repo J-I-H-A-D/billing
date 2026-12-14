@@ -133,6 +133,7 @@ body{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
 <details>
 <summary>📦 Update stock</summary>
 <form id="stockform">
+<input id="sfind" type="search" placeholder="Search product" aria-label="Search product to update">
 <select id="sitem" aria-label="Item"></select>
 <input id="sqty" type="number" min="0" step="1" inputmode="numeric" placeholder="Quantity now (empty = no limit)" aria-label="Quantity now">
 <button class="main">Save stock</button>
@@ -436,6 +437,8 @@ function render() {
     $(id).replaceChildren(...cats.flatMap((c) => c.items.map((i) => new Option(i.name, i.name))));
     if (cats.some((c) => c.items.some((i) => i.name === chosen))) $(id).value = chosen;
   });
+  stockNames = cats.flatMap((c) => c.items.map((i) => i.name));
+  findStock();
   showCost();
   $('publish').hidden = !added.length;
   $('search').oninput();
@@ -461,10 +464,22 @@ $('addform').onsubmit = (e) => {
   $('pcat').value = menu.find((c) => same(c.head, cat))?.head || cat;
   $('pnewcat').hidden = true; $('pnewcat').required = false;
 };
+// Show only the products that match the search in Update stock
+let stockNames = [];
+function findStock() {
+  const words = $('sfind').value.toLowerCase().split(/\s+/).filter(Boolean), chosen = $('sitem').value;
+  const found = stockNames.filter((n) => words.every((w) => n.toLowerCase().includes(w)));
+  $('sitem').replaceChildren(...found.map((n) => new Option(n, n)));
+  if (found.includes(chosen)) $('sitem').value = chosen;
+  $('smsg').textContent = words.length && !found.length ? 'No product found.' : '';
+}
+$('sfind').oninput = findStock;
+// Enter moves on to the quantity, so stock is not saved by mistake
+$('sfind').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('sqty').focus(); } };
 $('stockform').onsubmit = (e) => {
   e.preventDefault();
   const name = $('sitem').value, text = $('sqty').value;
-  if (!name) { $('smsg').textContent = 'The menu has not loaded yet.'; return; }
+  if (!name) { $('smsg').textContent = stockNames.length ? 'No product found.' : 'The menu has not loaded yet.'; return; }
   const qty = text === '' ? null : Math.max(0, Math.floor(Number(text)));
   $('smsg').textContent = !setStock([[name, qty]]) ? 'This device cannot save stock.'
     : name + (qty === null ? ': no limit.' : qty ? ': ' + qty + ' in stock.' : ': stock out.');
