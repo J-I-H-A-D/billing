@@ -221,7 +221,7 @@ function setStock(changes) {
   try { localStorage.setItem('goc-stock', JSON.stringify(all)); return true; } catch (e) { return false; }
 }
 // Shared database: paste the Apps Script web app link here (see sync-server.gs). Empty = this device only.
-const SYNC_URL = 'https://script.google.com/macros/s/AKfycbzulnm84VomXodf5XAbIZ122JTl7rUhUPXx6zKN7Dk2JxxZMKfcRjs80HMx_hpz317fiQ/exec';
+const SYNC_URL = 'https://script.google.com/macros/s/AKfycbzJpS_mCcB4mS0zChywHeYDvb6VmBena8l3AsPcK5AD5war0V7sOVtqvU-XaMmGhmbTMQ/exec';
 const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
