@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>God's Own Cafe Orders</title>
+<style>
+body{margin:0;padding:12px;background:#0d4544;font:15px system-ui,sans-serif;color:#1d2b2a}
+main{max-width:600px;margin:auto}
+h1{font-size:20px;color:#fff}a{color:#0d4544}header a{color:#f7bb10;font-weight:700}
+.card{background:#fbfaf5;border-radius:16px;padding:14px;margin-top:12px;border-top:5px solid #f7bb10}
+.card h2{font-size:17px;margin:0 0 6px}.card p{margin:4px 0;overflow-wrap:anywhere}
+button{width:100%;min-height:44px;margin-top:8px;border:0;border-radius:12px;background:#0d4544;color:#fff;font:700 15px system-ui,sans-serif}
+#status{color:#fff}
+</style>
+</head>
+<body>
+<main>
+<header><a href="./">← Billing</a><h1>Online orders</h1></header>
+<p id="status" role="status">Loading…</p>
+<div id="list"></div>
+</main>
+<script>
+const SYNC_URL = 'https://script.google.com/macros/s/AKfycbxD61Iv5s0OI-IiQWmyIb17PearLkWTbLAjAJTZtFNYpDy5FHFRK0NCcXDQaznl9PWT_A/exec';
+const $ = (id) => document.getElementById(id);
+const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text; return e; };
+let seen = null, busy = false;
+// Staff and admin use the login saved by the billing page
+const key = () => { try { return JSON.parse(localStorage.getItem('goc-key')); } catch (e) { return ''; } };
+function beep() {
+  try {
+    const a = new AudioContext(), o = a.createOscillator();
+    o.connect(a.destination); o.frequency.value = 880; o.start(); o.stop(a.currentTime + 0.3);
+  } catch (e) {}
+  navigator.vibrate?.(300);
+}
+function card(o) {
+  const c = el('div', ''); c.className = 'card';
+  const where = o.type === 'Table' ? 'Table ' + o.table : o.type === 'Delivery' ? 'Home delivery' : 'Parcel';
+  c.append(el('h2', where + ' · ' + o.name), el('p', new Date(o.at).toLocaleString('en-IN')));
+  o.items.forEach(([name, qty, amount]) => c.append(el('p', qty + ' x ' + name + ' = ₹' + amount)));
+  c.append(el('p', 'Total: ₹' + o.total));
+  if (o.note) c.append(el('p', 'Note: ' + o.note));
+  if (o.phone) { const a = el('a', '📞 ' + o.phone); a.href = 'tel:' + o.phone.replace(/[^0-9+]/g, ''); c.append(a); }
+  if (o.address) c.append(el('p', 'Address: ' + o.address));
+  if (o.location.startsWith('https://maps.google.com/?q=')) { const a = el('a', '📍 Open location'); a.href = o.location; a.target = '_blank'; const p = el('p', ''); p.append(a); c.append(p); }
+  const done = el('button', 'Done');
+  done.onclick = () => { if (confirm('Mark this order as done?')) load(o.id); };
+  c.append(done);
+  return c;
+}
+async function load(done) {
+  if (!key()) { $('list').replaceChildren(); $('status').textContent = 'Please log in on the Billing page first.'; return; }
+  if (busy && !done) return;
+  busy = true;
+  try {
+    const data = await (await fetch(SYNC_URL, { method: 'POST', body: JSON.stringify({ key: key(), view: 'orders', done, ops: [] }) })).json();
+    if (data.error) { $('list').replaceChildren(); $('status').textContent = 'Login not accepted. Log in again on the Billing page.'; return; }
+    if (!data.orders) { $('status').textContent = 'The database script needs to be updated (sync-server.gs).'; return; }
+    if (seen && data.orders.some((o) => !seen.has(o.id))) beep();
+    seen = new Set(data.orders.map((o) => o.id));
+    $('list').replaceChildren(...data.orders.reverse().map(card));
+    $('status').textContent = data.orders.length ? data.orders.length + ' open' : 'No open orders.';
+  } catch (e) {
+    $('status').textContent = 'Not connected. Trying again…';
+  } finally { busy = false; }
+}
+load();
+setInterval(() => { if (!document.hidden) load(); }, 8000);
+</script>
+</body>
+</html>
