@@ -1,7 +1,7 @@
 // God's Own Cafe - shared database. Paste into Google Sheets > Extensions > Apps Script.
 // Type your real logins below ONLY inside Apps Script. Never upload them to GitHub.
-const ADMIN = 'ADMIN_ID:ADMIN_PASSWORD';
-const STAFF = 'STAFF_ID:STAFF_PASSWORD';
+const ADMIN = 'Goc@2027:falcon001';
+const STAFF = 'Cafe@2027:falcon001';
 
 function hash(text) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8)
