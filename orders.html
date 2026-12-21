@@ -59,7 +59,7 @@ async function load(done) {
     if (!data.orders) { $('status').textContent = 'The database script needs to be updated (sync-server.gs).'; return; }
     if (seen && data.orders.some((o) => !seen.has(o.id))) beep();
     seen = new Set(data.orders.map((o) => o.id));
-    $('list').replaceChildren(...data.orders.reverse().map(card));
+    $('list').replaceChildren(...[...new Map(data.orders.map((o) => [o.id, o])).values()].reverse().map(card));
     $('status').textContent = data.orders.length ? data.orders.length + ' open' : 'No open orders.';
   } catch (e) {
     $('status').textContent = 'Not connected. Trying again…';
