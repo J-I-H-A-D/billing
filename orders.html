@@ -38,7 +38,17 @@ function card(o) {
   const c = el('div', ''); c.className = 'card';
   const where = o.type === 'Table' ? 'Table ' + o.table : o.type === 'Delivery' ? 'Home delivery' : 'Parcel';
   c.append(el('h2', where + ' · ' + o.name), el('p', new Date(o.at).toLocaleString('en-IN')));
-  o.items.forEach(([name, qty, amount]) => c.append(el('p', qty + ' x ' + name + ' = ₹' + amount)));
+  // Items grouped by menu section, in menu order
+  const groups = new Map();
+  o.items.forEach(([name, qty, amount, cat]) => {
+    const g = groups.get(cat || 'Other') || groups.set(cat || 'Other', []).get(cat || 'Other');
+    g.push([name, qty, amount]);
+  });
+  groups.forEach((list, cat) => {
+    const h = el('h3', cat); h.style.cssText = 'margin:10px 0 2px;font-size:14px;color:#0d4544;border-bottom:2px solid #f7bb10;display:inline-block';
+    c.append(h);
+    list.forEach(([name, qty, amount]) => c.append(el('p', qty + ' x ' + name + ' = ₹' + amount)));
+  });
   c.append(el('p', 'Total: ₹' + o.total));
   if (o.note) c.append(el('p', 'Note: ' + o.note));
   if (o.phone) { const a = el('a', '📞 ' + o.phone); a.href = 'tel:' + o.phone.replace(/[^0-9+]/g, ''); c.append(a); }

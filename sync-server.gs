@@ -95,7 +95,7 @@ function addOrder(o) {
   const order = {
     id: cut(o.id, 30), at: Date.now(), name: cut(o.name, 60), type: cut(o.type, 10), table: cut(o.table, 20),
     phone: cut(o.phone, 20), address: cut(o.address, 200), location: cut(o.location, 100), note: cut(o.note, 200),
-    items: o.items.map(function (i) { return [cut(i[0], 60), Number(i[1]) || 0, Number(i[2]) || 0]; }),
+    items: o.items.map(function (i) { return [cut(i[0], 60), Number(i[1]) || 0, Number(i[2]) || 0, cut(i[3], 40)]; }),
     total: Number(o.total) || 0
   };
   const lock = LockService.getScriptLock();
